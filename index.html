@@ -771,6 +771,7 @@ let toastT;
 function toast(m){ const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
 
 applyFs(); renderList(); loadSong(curId).then(renderList); initStore();
+try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch{}
 if("serviceWorker" in navigator && !window.claude && location.protocol !== "file:"){
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
