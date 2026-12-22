@@ -182,7 +182,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <div class="f"><label for="fIntro">Mesures d'intro</label><input id="fIntro" type="number" min="0" max="16" value="1"></div>
       <div class="f"><label for="fMode">Durée d'une ligne</label><select id="fMode"><option value="auto">Auto : 1 mesure par accord</option><option value="auto2">Auto : 2 mesures par accord</option><option value="1">1 mesure</option><option value="2">2 mesures</option><option value="4">4 mesures</option></select></div>
     </div>
-    <div class="f"><label for="fSheet">Accords et paroles</label><textarea id="fSheet" spellcheck="false" placeholder="[Couplet]&#10;G              D&#10;Les paroles ici, avec les accords au-dessus…"></textarea></div>
+    <div class="f"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><label for="fSheet">Accords et paroles</label><button type="button" class="btn" id="ugPaste">Coller depuis Ultimate Guitar</button></div><textarea id="fSheet" spellcheck="false" placeholder="[Couplet]&#10;G              D&#10;Les paroles ici, avec les accords au-dessus…"></textarea></div>
     <p class="hint">Colle ici le texte copié depuis Ultimate Guitar, accords au-dessus des paroles. Les titres entre crochets comme [Refrain] deviennent des repères. En mode auto, chaque accord compte pour une mesure et une ligne sans accord dure 2 mesures.</p>
     <div class="f"><label for="fAudio">Accompagnement MP3 exporté de GarageBand (facultatif)</label><input id="fAudio" type="file" accept="audio/*,.mp3,.m4a,.wav"><span class="hint" id="audioInfo"></span></div>
     <div class="dlg-foot">
@@ -670,6 +670,34 @@ $("form").addEventListener("submit", async e => {
   if(playing) stop();
   await saveSong(s); curId = s.id; LS.set("current", curId);
   $("editor").hidden = true; renderList(); loadSong(s.id); toast("Chanson enregistrée");
+});
+/* ===== Coller depuis Ultimate Guitar : remplace la grille, garde le capo, enlève tablatures et lignes parasites ===== */
+function cleanUG(text, oldSheet){
+  const TAB = /^\s*[eBGDAEbgdaEe]?\s*\|?[-0-9hpbrsx\/\\|~()^.*\s]{6,}\|?\s*$/;
+  const NOISE = /^\s*(tuning|key|accordage|tonalit[ée]|author|auteur|difficulty|difficult[ée]|strumming|rythmique|tempo|bpm|chords?\s*:|x--|\d+\s*views?)\b/i;
+  const lines = (text || "").replace(/\r/g, "").replace(/\u00a0/g, " ").split("\n")
+    .filter(L => !(/\|/.test(L) && /-{3,}/.test(L)) && !(TAB.test(L) && /-{4,}/.test(L)) && !NOISE.test(L));
+  let out = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const capoNew = /^\s*capo\s*:?\s*\d+/im.test(out);
+  const capoOld = (oldSheet || "").match(/^\s*capo\s*:?\s*(\d+)/im);
+  if(!capoNew && capoOld) out = "Capo " + capoOld[1] + "\n" + out;
+  return out;
+}
+let ugWaiting = false;
+$("ugPaste").onclick = async () => {
+  const ta = $("fSheet");
+  try{
+    const t = await navigator.clipboard.readText();
+    if(t && t.trim()){ ta.value = cleanUG(t, ta.value); toast("Texte collé et nettoyé. Vérifie puis enregistre."); return; }
+  }catch{}
+  ugWaiting = ta.value; ta.value = ""; ta.focus();
+  toast("Maintenant, appuie longuement dans la case et choisis « Coller ».");
+};
+$("fSheet").addEventListener("paste", e => {
+  if(ugWaiting === false) return;
+  const t = e.clipboardData && e.clipboardData.getData("text/plain"); if(!t) return;
+  e.preventDefault(); $("fSheet").value = cleanUG(t, ugWaiting); ugWaiting = false;
+  toast("Texte collé et nettoyé. Vérifie puis enregistre.");
 });
 $("cancelBtn").onclick = () => { $("editor").hidden = true; };
 let delArmed = false;
