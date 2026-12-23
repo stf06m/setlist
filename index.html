@@ -433,8 +433,13 @@ async function deleteSong(id){
 /* ===== MP3 gardés sur l'appareil (IndexedDB) ===== */
 let idbP = null;
 function idb(){ return idbP ||= new Promise((res, rej) => { try{ const r = indexedDB.open("prompteur-audio", 1);
-  r.onupgradeneeded = () => r.result.createObjectStore("audio"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }catch(e){ rej(e); } }); }
-async function idbDo(mode, fn){ try{ const d = await idb(); return await new Promise((res, rej) => { const tx = d.transaction("audio", mode); const r = fn(tx.objectStore("audio")); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); }); }catch{ return null; } }
+  r.onupgradeneeded = () => r.result.createObjectStore("audio");
+  r.onsuccess = () => { const d = r.result; d.onclose = () => { idbP = null; }; d.onversionchange = () => { try{ d.close(); }catch{} idbP = null; }; res(d); };
+  r.onerror = () => { idbP = null; rej(r.error); }; }catch(e){ idbP = null; rej(e); } }); }
+async function idbDo(mode, fn, again = true){
+  try{ const d = await idb(); return await new Promise((res, rej) => { const tx = d.transaction("audio", mode); const r = fn(tx.objectStore("audio")); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); }
+  catch{ idbP = null; return again ? idbDo(mode, fn, false) : null; }
+}
 const audioGet = id => idbDo("readonly", s => s.get(id));
 const audioPut = (id, b) => idbDo("readwrite", s => s.put(b, id));
 const audioDel = id => idbDo("readwrite", s => s.delete(id));
@@ -503,8 +508,13 @@ function buildBeats(){ const st = STYLES[song.style] || STYLES.rock; $("beats").
 
 /* ===== Moteur audio ===== */
 let ctx = null, master = null, noise = null;
+async function freshCtx(){
+  try{ ctx && ctx.close && ctx.close(); }catch{}
+  ctx = null; ensureCtx();
+  try{ await ctx.resume(); }catch{}
+}
 function ensureCtx(){
-  if(ctx) return;
+  if(ctx && ctx.state !== "closed") return;
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   master = ctx.createGain(); master.gain.value = +$("vol").value; master.connect(ctx.destination);
   noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
@@ -560,6 +570,7 @@ function pos(){
 async function play(){
   if(!parsed.total){ toast("Ajoute d'abord des accords et paroles avec « Modifier »."); return; }
   ensureCtx(); try{ await ctx.resume(); }catch{}
+  if(ctx.state !== "running") await freshCtx();
   src = $("source").value; nudge = 0; lastRow = -1;
   const from = startRow != null && rowEls[startRow] ? rowEls[startRow].r.start : null;
   countEnd = from == null ? -(+song.intro || 0) : from;
@@ -570,7 +581,9 @@ async function play(){
     if(audioURL) URL.revokeObjectURL(audioURL);
     audioURL = URL.createObjectURL(blob); audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value;
     audioEl.onended = () => stop();
-    try{ await audioEl.play(); }catch{ toast("Lecture du MP3 impossible."); return; }
+    try{ await audioEl.play(); }
+    catch{ try{ audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value; audioEl.onended = () => stop(); await audioEl.play(); }
+      catch{ toast("Lecture du MP3 impossible. Touche lecture une nouvelle fois."); return; } }
     if(from != null) audioEl.currentTime = Math.max(0, (from + lead() - 1) * secPerBar());
   } else {
     baseT = ctx.currentTime + .08; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
@@ -786,6 +799,11 @@ let toastT;
 function toast(m){ const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
 
 applyFs(); renderList(); loadSong(curId).then(renderList); initStore();
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden){ if(playing) stop(); }
+  else if(ctx && ctx.state !== "running"){ ctx.resume().catch(() => {}); }
+});
+window.addEventListener("pageshow", e => { if(e.persisted && ctx && ctx.state !== "running") ctx.resume().catch(() => {}); });
 try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch{}
 if("serviceWorker" in navigator && !window.claude && location.protocol !== "file:"){
   navigator.serviceWorker.register("sw.js").catch(() => {});
