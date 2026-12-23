@@ -215,7 +215,7 @@ const vel = c => c === "x" ? 1 : c === "o" ? 0.55 : c === "g" ? 0.22 : 0; // g =
 const CHORD = /^\(?[A-G][#b]?(?:m|maj|min|dim|aug|sus|add|M|°|ø)?\d*(?:\(?(?:add|sus|maj|b|#|\+|-)?\d+\)?)*(?:sus\d?)?(?:\/[A-G][#b]?)?\)?$/;
 const FILLER = /^(\||x\d+|\d+x|N\.?C\.?|-+|%|\/)$/i;
 const SECTION = /^\s*(\[.*\]|(intro|verse|couplet|chorus|refrain|pre-?chorus|pré-?refrain|bridge|pont|outro|solo|interlude|fin|instrumental)\b[^a-z]*\d*\s*:?)\s*$/i;
-/* « G/F7 » : deux accords collés par un « / » (ce n'est pas une basse, car F7 n'est pas une note seule) */
+/* « G/F7 » : deux accords dans la même mesure, une demi-mesure chacun (F7 n'est pas une note de basse) */
 const chordParts = w => CHORD.test(w) ? [w] : (w.includes("/") && w.split("/").every(p => p && CHORD.test(p)) ? w.split("/") : []);
 const isChord = w => chordParts(w).length > 0;
 function isChordLine(line){
@@ -225,7 +225,7 @@ function isChordLine(line){
   for(const w of t){ if(isChord(w)) n++; else if(!FILLER.test(w)) return false; }
   return n > 0;
 }
-const chordCount = line => line.trim().split(/\s+/).reduce((n, w) => n + chordParts(w).length, 0);
+const chordCount = line => line.trim().split(/\s+/).filter(isChord).length;
 function parseSheet(text, mode){
   const lines = (text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n");
   const rows = []; let bar = 0, capo = 0;
@@ -281,9 +281,10 @@ function chordTimeline(parsed, beats, k){
   const tl = [];
   for(const r of parsed.rows){
     if(r.type !== "line" || r.chords == null) continue;
-    const one = transposeLine(r.chords, k).trim().split(/\s+/).flatMap(chordParts), toks = [];
+    const one = transposeLine(r.chords, k).trim().split(/\s+/).filter(isChord), toks = [];
     for(let i = 0; i < (r.rep || 1); i++) toks.push(...one);
-    toks.forEach((t, i) => tl.push({beat:r.start * beats + i * r.bars * beats / toks.length, info:chordInfo(t)}));
+    const slot = r.bars * beats / toks.length;
+    toks.forEach((t, i) => { const ps = chordParts(t); ps.forEach((c, j) => tl.push({beat:r.start * beats + i * slot + j * slot / ps.length, info:chordInfo(c)})); });
   }
   return tl;
 }
