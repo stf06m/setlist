@@ -144,7 +144,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 12</div>
+      <div class="ver" id="ver">Version 13</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -218,9 +218,13 @@ const CHORD = /^\(?[A-G][#b]?(?:m|maj|min|dim|aug|sus|add|M|°|ø)?\d*(?:\(?(?:a
 const FILLER = /^(\||x\d+|\d+x|N\.?C\.?|-+|%|\/)$/i;
 const SECTION = /^\s*(\[.*\]|(intro|verse|couplet|chorus|refrain|pre-?chorus|pré-?refrain|bridge|pont|outro|solo|interlude|fin|instrumental)\b[^a-z]*\d*\s*:?)\s*$/i;
 /* Accords collés par « : » (ou « / ») : chacun dure une demi-mesure (G:F7 = 1 mesure, Am:C:G = 1 mesure et demie). « C/G » seul reste un accord avec basse ; « C:G » est toujours deux accords. */
-const splitIf = (w, sep) => w.includes(sep) && w.split(sep).every(p => p && CHORD.test(p)) ? w.split(sep) : null;
-const chordParts = w => splitIf(w, ":") || (CHORD.test(w) ? [w] : splitIf(w, "/") || []);
-const isChord = w => chordParts(w).length > 0;
+/* Durée écrite à la main : « C*1 » = 1 temps, « E*3 » = 3 temps, « D*1,5 » = 1 temps et demi */
+const DUR = /^(.+)\*(\d+(?:[.,]\d+)?)$/;
+const onePart = (p, dflt) => { const m = p.match(DUR), c = m ? m[1] : p; return c && CHORD.test(c) ? {c, beats: m ? parseFloat(m[2].replace(",", ".")) : dflt} : null; };
+const groupParts = (w, sep) => { if(!w.includes(sep)) return null; const ps = w.split(sep).map(p => onePart(p, 2)); return ps.every(Boolean) ? ps : null; };
+const tokParts = w => groupParts(w, ":") || (CHORD.test(w) ? [{c:w, beats:4}] : groupParts(w, "/") || (DUR.test(w) && onePart(w, 4) ? [onePart(w, 4)] : []));
+const chordParts = w => tokParts(w).map(p => p.c);
+const isChord = w => tokParts(w).length > 0;
 const joinColons = l => l.replace(/\s*:\s*/g, ":");
 function isChordLine(line){
   const t = joinColons(line).trim().split(/\s+/).filter(Boolean);
@@ -230,7 +234,7 @@ function isChordLine(line){
   return n > 0;
 }
 const fmtBars = v => Number.isInteger(v) ? String(v) : v.toFixed(1).replace(".", ",");
-const tokUnits = w => { const n = chordParts(w).length; return n > 1 ? n / 2 : n; };
+const tokUnits = w => tokParts(w).reduce((u, p) => u + p.beats, 0) / 4;
 const chordCount = line => joinColons(line).trim().split(/\s+/).reduce((u, w) => u + tokUnits(w), 0);
 function parseSheet(text, mode){
   const lines = (text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n");
@@ -290,7 +294,7 @@ function chordTimeline(parsed, beats, k){
     const one = joinColons(transposeLine(r.chords, k)).trim().split(/\s+/).filter(isChord), toks = [];
     for(let i = 0; i < (r.rep || 1); i++) toks.push(...one);
     const U = toks.reduce((u, t) => u + tokUnits(t), 0), per = r.bars * beats / U; let at = r.start * beats;
-    toks.forEach(t => { const ps = chordParts(t), w = tokUnits(t) * per; ps.forEach((c, j) => tl.push({beat:at + j * w / ps.length, info:chordInfo(c)})); at += w; });
+    toks.forEach(t => { const ps = tokParts(t), w = tokUnits(t) * per, B = ps.reduce((u, p) => u + p.beats, 0); let a = at; ps.forEach(p => { tl.push({beat:a, info:chordInfo(p.c)}); a += w * p.beats / B; }); at += w; });
   }
   return tl;
 }
