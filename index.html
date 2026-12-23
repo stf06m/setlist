@@ -84,7 +84,7 @@ button{cursor:pointer}
 .r:not(.sp){cursor:pointer}
 @media (hover:hover){.r:not(.sp):not(.on):hover{background:var(--hl)}}
 .r.start{box-shadow:inset 4px 0 0 var(--accent)}
-#bassBtn[aria-pressed="false"]{color:var(--muted)}
+#bassBtn[aria-pressed="false"],#cajonBtn[aria-pressed="false"]{color:var(--muted)}
 .chip{border:1px solid var(--accent);color:var(--chord);background:var(--hl);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px}
 .empty{font-family:var(--f-ui);color:var(--muted);max-width:44ch;font-size:16px;line-height:1.5;padding:24px 10px}
 .countin{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font-family:var(--f-display);font-weight:800;font-size:min(28vw,200px);color:var(--accent);opacity:.9}
@@ -164,7 +164,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
     <div class="grp"><div class="beats" id="beats"></div><span class="pos" id="pos">Mesure –</span></div>
     <button class="chip" id="startChip" hidden aria-label="Repartir du début"></button>
     <div class="grp"><span class="lbl">Tempo</span><button class="btn icon sm" id="bpmDown" aria-label="Ralentir">−</button><span class="bpm" id="bpm">90</span><button class="btn icon sm" id="bpmUp" aria-label="Accélérer">+</button><button class="btn" id="tapBtn" style="padding:6px 10px">Taper</button></div>
-    <div class="grp"><span class="lbl">Son</span><select class="sel" id="source" aria-label="Accompagnement"><option value="synth">Batterie intégrée</option><option value="mp3">Mon MP3</option><option value="none">Sans son</option></select><button class="btn" id="bassBtn" aria-pressed="true" style="padding:6px 10px">Basse</button><input type="range" id="vol" min="0" max="1" step="0.05" value="0.8" aria-label="Volume"></div>
+    <div class="grp"><span class="lbl">Son</span><select class="sel" id="source" aria-label="Accompagnement"><option value="synth">Batterie intégrée</option><option value="mp3">Mon MP3</option><option value="none">Sans son</option></select><button class="btn" id="bassBtn" aria-pressed="true" style="padding:6px 10px">Basse</button><button class="btn" id="cajonBtn" aria-pressed="false" style="padding:6px 10px">Cajon</button><input type="range" id="vol" min="0" max="1" step="0.05" value="0.8" aria-label="Volume"></div>
     <div class="grp"><span class="lbl">Recaler</span><button class="btn icon sm" id="prevRow" aria-label="Ligne précédente">◀</button><button class="btn icon sm" id="nextRow" aria-label="Ligne suivante">▶</button></div>
     <div class="grp"><span class="lbl">Texte</span><button class="btn icon sm" id="fsDown" aria-label="Texte plus petit">A−</button><button class="btn icon sm" id="fsUp" aria-label="Texte plus grand">A+</button></div>
     <div class="grp"><span class="lbl">Tonalité</span><button class="btn icon sm" id="trDown" aria-label="Transposer −1">♭</button><span class="pos" id="tr" style="min-width:3ch;text-align:center">0</span><button class="btn icon sm" id="trUp" aria-label="Transposer +1">♯</button></div>
@@ -301,7 +301,7 @@ function bassEvents(song, k = 0){
 }
 
 /* ===== Fichier MIDI : piste tempo + batterie (canal 10) + basse (canal 2) ===== */
-function buildMidi(song, k = 0){
+function buildMidi(song, k = 0, cajon = false){
   const st = STYLES[song.style] || STYLES.rock, PPQ = 480;
   const parsed = parseSheet(song.sheet, song.lineMode);
   const steps = st.beats * st.spb, stepT = PPQ / st.spb, barT = PPQ * st.beats;
@@ -324,12 +324,18 @@ function buildMidi(song, k = 0){
     for(let s = 0; s < steps; s++){
       const t = t0 + s * stepT;
       const kk = vel(st.k[s]), sn = vel(st.s[s]), h = vel(st.h[s]);
-      if(kk) hit(t, 36, 70 + 50 * kk);
-      if(sn) hit(t, st.rim ? 37 : 38, 20 + 95 * sn);
-      if(h) hit(t, 42, 40 + 45 * h);
+      if(cajon){ // cajon : coup grave, claquement, shaker léger
+        if(kk) hit(t, 36, 50 + 40 * kk);
+        if(sn) hit(t, 38, 25 + 70 * sn);
+        if(h) hit(t, 42, 18 + 22 * h);
+      } else {
+        if(kk) hit(t, 36, 70 + 50 * kk);
+        if(sn) hit(t, st.rim ? 37 : 38, 20 + 95 * sn);
+        if(h) hit(t, 42, 40 + 45 * h);
+      }
     }
   }
-  const end = (songBars + 1) * barT; hit(end, 36, 115); hit(end, 49, 115);
+  const end = (songBars + 1) * barT; hit(end, 36, cajon ? 90 : 115); if(!cajon) hit(end, 49, 115);
   // basse
   const bs = [], off = (1 + intro) * barT;
   for(const e of bassEvents(song, k)){
@@ -511,6 +517,12 @@ const kick = (t, v) => tone(t, "sine", 150, 42, v, .38);
 const snare = (t, v) => { nz(t, "highpass", 1300, v * .55, .19); tone(t, "triangle", 200, 150, v * .35, .1); };
 const rim = (t, v) => { nz(t, "bandpass", 3200, v * .5, .04); tone(t, "square", 820, 0, v * .12, .03); };
 const hat = (t, v) => nz(t, "highpass", 7600, v * .24, .045);
+/* Sons de cajon et shaker */
+const cajonBass = (t, v) => { tone(t, "sine", 120, 58, v * .95, .22); nz(t, "lowpass", 380, v * .35, .09); };
+const cajonSlap = (t, v) => { nz(t, "bandpass", 2300, v * .55, .13); nz(t, "highpass", 4500, v * .18, .05); tone(t, "triangle", 300, 220, v * .2, .05); };
+function shaker(t, v){ const s = ctx.createBufferSource(); s.buffer = noise; const f = ctx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 8500; f.Q.value = .9;
+  const g = ctx.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v * .13, t + .018); g.gain.exponentialRampToValueAtTime(.0001, t + .075);
+  s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + .1); }
 const stick = (t, acc) => tone(t, "square", acc ? 2100 : 1600, 0, .18, .03);
 function bassNote(t, m, d, v){
   const f = 440 * 2 ** ((m - 69) / 12), endT = t + Math.max(.2, d * .92);
@@ -521,7 +533,7 @@ function bassNote(t, m, d, v){
   for(const [ty, amp] of [["sawtooth", .55], ["sine", 1]]){ const o = ctx.createOscillator(); o.type = ty; o.frequency.value = f; const a = ctx.createGain(); a.gain.value = amp; o.connect(a).connect(lp); o.start(t); o.stop(endT + .05); }
 }
 
-let bassMap = new Map(), beat0 = 0, bassOn = LS.get("bass", true);
+let bassMap = new Map(), beat0 = 0, bassOn = LS.get("bass", true), cajonOn = LS.get("cajon", false);
 let playing = false, schedTimer = null, raf = 0, nextT = 0, stepI = 0, countSteps = 0;
 let basePos = 0, baseT = 0, nudge = 0, audioEl = null, audioURL = null, wake = null, src = "synth";
 const st = () => STYLES[song.style] || STYLES.rock;
@@ -534,7 +546,8 @@ function schedule(){
     if(stepI < 0){ const k = stepI + countSteps; if(k % S.spb === 0) stick(nextT, k === 0); }
     else { const s = stepI % steps;
       const k = vel(S.k[s]), sn = vel(S.s[s]), h = vel(S.h[s]);
-      if(k) kick(nextT, .9 * k + .1); if(sn) (S.rim ? rim : snare)(nextT, sn); if(h) hat(nextT, h);
+      if(cajonOn){ if(k) cajonBass(nextT, .8 * k + .2); if(sn) cajonSlap(nextT, sn); if(h) shaker(nextT, h); }
+      else { if(k) kick(nextT, .9 * k + .1); if(sn) (S.rim ? rim : snare)(nextT, sn); if(h) hat(nextT, h); }
       const be = bassOn && bassMap.get(Math.round((beat0 + stepI / S.spb) * 12));
       if(be) bassNote(nextT, be.note, be.dur * 60 / bpm, be.v / 127); }
     nextT += 60 / bpm / S.spb; stepI++;
@@ -724,7 +737,7 @@ async function saveFile(filename, data, okMsg){
   try{ await dl.save({filename, data}); toast(okMsg); }
   catch(e){ toast(e?.code === "declined" ? "Téléchargement annulé" : "Téléchargement impossible. Demande-moi le fichier dans le chat."); }
 }
-$("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm.mid`, buildMidi({...song, bpm}, transpose), "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
+$("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm${cajonOn ? "-cajon" : ""}.mid`, buildMidi({...song, bpm}, transpose, cajonOn), cajonOn ? "MIDI prêt : cajon et basse, à ouvrir dans GarageBand" : "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
 $("backupBtn").onclick = () => saveFile(`setlist-sauvegarde.json`, JSON.stringify({app:"setlist-prompteur", version:1, songs:songs.map(s => ({id:s.id, ...fields(s)}))}, null, 1), "Sauvegarde téléchargée");
 $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async e => {
@@ -745,6 +758,8 @@ $("nextRow").onclick = () => jumpRow(1);
 $("source").onchange = e => { LS.set("src_" + song.id, e.target.value); if(playing){ stop(); play(); } };
 const showBass = () => { $("bassBtn").setAttribute("aria-pressed", String(bassOn)); $("bassBtn").textContent = bassOn ? "Basse : oui" : "Basse : non"; };
 $("bassBtn").onclick = () => { bassOn = !bassOn; LS.set("bass", bassOn); showBass(); }; showBass();
+const showCajon = () => { $("cajonBtn").setAttribute("aria-pressed", String(cajonOn)); $("cajonBtn").textContent = cajonOn ? "Cajon : oui" : "Cajon : non"; };
+$("cajonBtn").onclick = () => { cajonOn = !cajonOn; LS.set("cajon", cajonOn); showCajon(); toast(cajonOn ? "Cajon et shaker à la place de la batterie" : "Batterie classique"); }; showCajon();
 $("vol").oninput = e => { if(master) master.gain.value = +e.target.value; if(audioEl) audioEl.volume = +e.target.value; };
 let fs = LS.get("fs", innerWidth < 600 ? 16 : 22);
 const applyFs = () => document.documentElement.style.setProperty("--fs", fs + "px");
