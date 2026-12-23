@@ -215,7 +215,7 @@ const vel = c => c === "x" ? 1 : c === "o" ? 0.55 : c === "g" ? 0.22 : 0; // g =
 const CHORD = /^\(?[A-G][#b]?(?:m|maj|min|dim|aug|sus|add|M|°|ø)?\d*(?:\(?(?:add|sus|maj|b|#|\+|-)?\d+\)?)*(?:sus\d?)?(?:\/[A-G][#b]?)?\)?$/;
 const FILLER = /^(\||x\d+|\d+x|N\.?C\.?|-+|%|\/)$/i;
 const SECTION = /^\s*(\[.*\]|(intro|verse|couplet|chorus|refrain|pre-?chorus|pré-?refrain|bridge|pont|outro|solo|interlude|fin|instrumental)\b[^a-z]*\d*\s*:?)\s*$/i;
-/* « G/F7 » : deux accords dans la même mesure, une demi-mesure chacun (F7 n'est pas une note de basse) */
+/* Accords collés par « / » : chacun dure une demi-mesure (G/F7 = 1 mesure, Am/C/G = 1 mesure et demie). « C/G » seul reste un accord avec basse. */
 const chordParts = w => CHORD.test(w) ? [w] : (w.includes("/") && w.split("/").every(p => p && CHORD.test(p)) ? w.split("/") : []);
 const isChord = w => chordParts(w).length > 0;
 function isChordLine(line){
@@ -225,7 +225,9 @@ function isChordLine(line){
   for(const w of t){ if(isChord(w)) n++; else if(!FILLER.test(w)) return false; }
   return n > 0;
 }
-const chordCount = line => line.trim().split(/\s+/).filter(isChord).length;
+const fmtBars = v => Number.isInteger(v) ? String(v) : v.toFixed(1).replace(".", ",");
+const tokUnits = w => { const n = chordParts(w).length; return n > 1 ? n / 2 : n; };
+const chordCount = line => line.trim().split(/\s+/).reduce((u, w) => u + tokUnits(w), 0);
 function parseSheet(text, mode){
   const lines = (text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n");
   const rows = []; let bar = 0, capo = 0;
@@ -283,8 +285,8 @@ function chordTimeline(parsed, beats, k){
     if(r.type !== "line" || r.chords == null) continue;
     const one = transposeLine(r.chords, k).trim().split(/\s+/).filter(isChord), toks = [];
     for(let i = 0; i < (r.rep || 1); i++) toks.push(...one);
-    const slot = r.bars * beats / toks.length;
-    toks.forEach((t, i) => { const ps = chordParts(t); ps.forEach((c, j) => tl.push({beat:r.start * beats + i * slot + j * slot / ps.length, info:chordInfo(c)})); });
+    const U = toks.reduce((u, t) => u + tokUnits(t), 0), per = r.bars * beats / U; let at = r.start * beats;
+    toks.forEach(t => { const ps = chordParts(t), w = tokUnits(t) * per; ps.forEach((c, j) => tl.push({beat:at + j * w / ps.length, info:chordInfo(c)})); at += w; });
   }
   return tl;
 }
@@ -506,7 +508,7 @@ async function loadSong(id){
 }
 function renderMeta(){
   const st = STYLES[song.style] || STYLES.rock;
-  $("songMeta").textContent = [song.artist, st.name, bpm + " BPM", parsed.total + " mesures"].filter(Boolean).join(" · ");
+  $("songMeta").textContent = [song.artist, st.name, bpm + " BPM", fmtBars(parsed.total) + " mesures"].filter(Boolean).join(" · ");
   $("bpm").textContent = bpm; $("tr").textContent = (transpose > 0 ? "+" : "") + transpose;
 }
 function renderSheet(){
@@ -523,7 +525,7 @@ function renderSheet(){
         for(const m of transposeLine(r.chords, transpose).matchAll(/(\s+)|(\S+)/g)){
           if(m[1]){ c.append(m[1]); continue; }
           const s = document.createElement("span"); s.textContent = m[2];
-          if(isChord(m[2])){ s.className = "cd"; cds.push(s); }
+          if(isChord(m[2])){ s.className = "cd"; s._u = tokUnits(m[2]); cds.push(s); }
           c.append(s);
         }
         d.append(c); }
@@ -657,12 +659,14 @@ function frame(){
   if(idx < 0){ y = 0; lastChord?.classList.remove("now"); lastChord = null; }
   else { const cur = rowEls[idx], nx = rowEls[idx + 1];
     const k = Math.min(1, Math.max(0, (p - cur.r.start) / cur.r.bars));
-    const n = cur.cds.length, rp = cur.r.rep || 1, now = n ? cur.cds[Math.min(n * rp - 1, Math.floor(k * n * rp)) % n] : null;
+    const n = cur.cds.length, rp = cur.r.rep || 1; let now = null;
+    if(n){ const U = cur.cds.reduce((u, c) => u + (c._u || 1), 0); let t = (k * rp % 1 || (k >= 1 ? 1 : 0)) * U - 1e-6; now = cur.cds[n - 1];
+      for(const c of cur.cds){ t -= (c._u || 1); if(t < 0){ now = c; break; } } }
     if(now !== lastChord){ lastChord?.classList.remove("now"); now?.classList.add("now"); lastChord = now; }
     const y0 = cur.el.offsetTop, y1 = nx ? nx.el.offsetTop : y0 + cur.el.offsetHeight;
     y = y0 + (y1 - y0) * k - anchor; }
   sh.scrollTop = Math.max(0, y);
-  $("pos").textContent = p < countEnd ? "Décompte" : p < 0 ? "Intro" : `Mesure ${Math.min(parsed.total, Math.floor(p) + 1)}/${parsed.total}`;
+  $("pos").textContent = p < countEnd ? "Décompte" : p < 0 ? "Intro" : `Mesure ${Math.min(Math.ceil(parsed.total), Math.floor(p) + 1)}/${fmtBars(parsed.total)}`;
   if(p >= parsed.total + .98 && src !== "mp3"){ if(src === "synth"){ kick(ctx.currentTime, 1); nz(ctx.currentTime, "highpass", 4000, .35, 1.4); } stop(); return; }
   raf = requestAnimationFrame(frame);
 }
@@ -694,7 +698,7 @@ function markStart(){ rowEls.forEach((x, j) => x.el.classList.toggle("start", j 
 function updateChip(){
   const c = $("startChip"), x = startRow != null ? rowEls[startRow] : null;
   if(!x){ c.hidden = true; return; }
-  c.hidden = false; c.textContent = `Départ : ${x.label} · mesure ${x.r.start + 1}  ✕`;
+  c.hidden = false; c.textContent = `Départ : ${x.label} · mesure ${fmtBars(x.r.start + 1)}  ✕`;
 }
 function pickStart(i){
   startRow = (startRow === i && !playing) ? null : i;
