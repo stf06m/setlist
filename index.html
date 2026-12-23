@@ -444,6 +444,31 @@ const audioGet = id => idbDo("readonly", s => s.get(id));
 const audioPut = (id, b) => idbDo("readwrite", s => s.put(b, id));
 const audioDel = id => idbDo("readwrite", s => s.delete(id));
 
+
+/* ===== Doublons : on garde la version la plus complète (paroles, MP3) ===== */
+const normTitle = t => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]/g, "");
+function lev(a, b){ const d = Array.from({length:b.length + 1}, (_, j) => j);
+  for(let i = 1; i <= a.length; i++){ let p = d[0]; d[0] = i;
+    for(let j = 1; j <= b.length; j++){ const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } }
+  return d[b.length]; }
+const sameSong = (a, b) => { const x = normTitle(a.title), y = normTitle(b.title); if(!x || !y) return false;
+  return x === y || (Math.min(x.length, y.length) >= 6 && lev(x, y) <= 2); };
+const lyricLines = s => (s.sheet || "").split("\n").filter(l => l.trim() && !isChordLine(l) && !SECTION.test(l.trim())).length;
+async function dedupe(){
+  const groups = [];
+  for(const s of songs){ const g = groups.find(g => sameSong(g[0], s)); g ? g.push(s) : groups.push([s]); }
+  const gone = [];
+  for(const g of groups){ if(g.length < 2) continue;
+    const info = await Promise.all(g.map(async s => ({s, audio: await audioGet(s.id), lyr: lyricLines(s), len: (s.sheet || "").length})));
+    info.sort((a, b) => (b.lyr - a.lyr) || (!!b.audio - !!a.audio) || (b.len - a.len) || ((b.s.updated || 0) - (a.s.updated || 0)));
+    const keep = info[0];
+    if(!keep.audio){ const withA = info.find(x => x.audio); if(withA){ await audioPut(keep.s.id, withA.audio); LS.set("src_" + keep.s.id, "mp3"); } }
+    for(const x of info.slice(1)){ if(curId === x.s.id) curId = keep.s.id; await deleteSong(x.s.id); gone.push(x.s.title); }
+  }
+  if(gone.length){ LS.set("current", curId); renderList(); await loadSong(curId); renderList(); }
+  return gone;
+}
+
 /* ===== Interface ===== */
 const current = () => songs.find(s => s.id === curId) || (songs.length ? null : DEMO);
 function sorted(){ return [...songs].sort((a, b) => (a.title || "").localeCompare(b.title || "", "fr")); }
@@ -757,7 +782,7 @@ $("importFile").onchange = async e => {
   const f = e.target.files[0]; if(!f) return;
   try{ const data = JSON.parse(await f.text()); const list = Array.isArray(data) ? data : data.songs;
     for(const s of list) if(s && s.id && s.title) await saveSong({...s});
-    renderList(); toast(list.length + " chanson(s) importée(s)"); }
+    const gone = await dedupe(); renderList(); toast(list.length + " chanson(s) importée(s)" + (gone.length ? " · doublons retirés : " + gone.length : "")); }
   catch{ toast("Ce fichier n'est pas une sauvegarde Setlist."); }
   e.target.value = "";
 };
@@ -798,7 +823,11 @@ document.addEventListener("keydown", e => {
 let toastT;
 function toast(m){ const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
 
-applyFs(); renderList(); loadSong(curId).then(renderList); initStore();
+applyFs(); renderList(); loadSong(curId).then(renderList).then(async () => {
+  if(LS.get("dedup1", false)) return;
+  const gone = await dedupe(); LS.set("dedup1", true);
+  if(gone.length) toast("Doublons retirés : " + gone.join(", "));
+}); initStore();
 document.addEventListener("visibilitychange", () => {
   if(document.hidden){ if(playing) stop(); }
   else if(ctx && ctx.state !== "running"){ ctx.resume().catch(() => {}); }
