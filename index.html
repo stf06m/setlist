@@ -219,8 +219,9 @@ const SECTION = /^\s*(\[.*\]|(intro|verse|couplet|chorus|refrain|pre-?chorus|prÃ
 const splitIf = (w, sep) => w.includes(sep) && w.split(sep).every(p => p && CHORD.test(p)) ? w.split(sep) : null;
 const chordParts = w => splitIf(w, ":") || (CHORD.test(w) ? [w] : splitIf(w, "/") || []);
 const isChord = w => chordParts(w).length > 0;
+const joinColons = l => l.replace(/\s*:\s*/g, ":");
 function isChordLine(line){
-  const t = line.trim().split(/\s+/).filter(Boolean);
+  const t = joinColons(line).trim().split(/\s+/).filter(Boolean);
   if(!t.length) return false;
   let n = 0;
   for(const w of t){ if(isChord(w)) n++; else if(!FILLER.test(w)) return false; }
@@ -228,7 +229,7 @@ function isChordLine(line){
 }
 const fmtBars = v => Number.isInteger(v) ? String(v) : v.toFixed(1).replace(".", ",");
 const tokUnits = w => { const n = chordParts(w).length; return n > 1 ? n / 2 : n; };
-const chordCount = line => line.trim().split(/\s+/).reduce((u, w) => u + tokUnits(w), 0);
+const chordCount = line => joinColons(line).trim().split(/\s+/).reduce((u, w) => u + tokUnits(w), 0);
 function parseSheet(text, mode){
   const lines = (text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n");
   const rows = []; let bar = 0, capo = 0;
@@ -284,7 +285,7 @@ function chordTimeline(parsed, beats, k){
   const tl = [];
   for(const r of parsed.rows){
     if(r.type !== "line" || r.chords == null) continue;
-    const one = transposeLine(r.chords, k).trim().split(/\s+/).filter(isChord), toks = [];
+    const one = joinColons(transposeLine(r.chords, k)).trim().split(/\s+/).filter(isChord), toks = [];
     for(let i = 0; i < (r.rep || 1); i++) toks.push(...one);
     const U = toks.reduce((u, t) => u + tokUnits(t), 0), per = r.bars * beats / U; let at = r.start * beats;
     toks.forEach(t => { const ps = chordParts(t), w = tokUnits(t) * per; ps.forEach((c, j) => tl.push({beat:at + j * w / ps.length, info:chordInfo(c)})); at += w; });
