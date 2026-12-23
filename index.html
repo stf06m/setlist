@@ -215,8 +215,9 @@ const vel = c => c === "x" ? 1 : c === "o" ? 0.55 : c === "g" ? 0.22 : 0; // g =
 const CHORD = /^\(?[A-G][#b]?(?:m|maj|min|dim|aug|sus|add|M|°|ø)?\d*(?:\(?(?:add|sus|maj|b|#|\+|-)?\d+\)?)*(?:sus\d?)?(?:\/[A-G][#b]?)?\)?$/;
 const FILLER = /^(\||x\d+|\d+x|N\.?C\.?|-+|%|\/)$/i;
 const SECTION = /^\s*(\[.*\]|(intro|verse|couplet|chorus|refrain|pre-?chorus|pré-?refrain|bridge|pont|outro|solo|interlude|fin|instrumental)\b[^a-z]*\d*\s*:?)\s*$/i;
-/* Accords collés par « / » : chacun dure une demi-mesure (G/F7 = 1 mesure, Am/C/G = 1 mesure et demie). « C/G » seul reste un accord avec basse. */
-const chordParts = w => CHORD.test(w) ? [w] : (w.includes("/") && w.split("/").every(p => p && CHORD.test(p)) ? w.split("/") : []);
+/* Accords collés par « : » (ou « / ») : chacun dure une demi-mesure (G:F7 = 1 mesure, Am:C:G = 1 mesure et demie). « C/G » seul reste un accord avec basse ; « C:G » est toujours deux accords. */
+const splitIf = (w, sep) => w.includes(sep) && w.split(sep).every(p => p && CHORD.test(p)) ? w.split(sep) : null;
+const chordParts = w => splitIf(w, ":") || (CHORD.test(w) ? [w] : splitIf(w, "/") || []);
 const isChord = w => chordParts(w).length > 0;
 function isChordLine(line){
   const t = line.trim().split(/\s+/).filter(Boolean);
