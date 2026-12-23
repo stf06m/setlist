@@ -75,6 +75,8 @@ button{cursor:pointer}
 .r{position:relative;padding:4px 10px;border-radius:6px;width:max-content;min-width:100%;box-sizing:border-box;transition:background-color .2s}
 .r .ch{color:var(--chord);font-weight:700;white-space:pre}
 .r .ly{white-space:pre}
+.r.split{width:auto}
+.r.split .ch:not(:first-child){margin-top:.25em}
 .r.sec{font-family:var(--f-ui);font-size:.62em;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding-top:18px}
 .r.sp{height:.6em}
 .r.on{background:var(--hl);background:color-mix(in srgb,var(--accent) 20%,transparent);box-shadow:inset 4px 0 0 var(--accent)}
@@ -527,7 +529,7 @@ function renderSheet(){
     }
     sh.append(d);
   }
-  sh.scrollTop = 0; markStart(); updateChip();
+  sh.scrollTop = 0; fitRows(); markStart(); updateChip();
 }
 function buildBeats(){ const st = STYLES[song.style] || STYLES.rock; $("beats").innerHTML = "<i></i>".repeat(st.beats); }
 
@@ -800,7 +802,66 @@ const showCajon = () => { $("cajonBtn").setAttribute("aria-pressed", String(cajo
 $("cajonBtn").onclick = () => { cajonOn = !cajonOn; LS.set("cajon", cajonOn); showCajon(); toast(cajonOn ? "Cajon et shaker à la place de la batterie" : "Batterie classique"); }; showCajon();
 $("vol").oninput = e => { if(master) master.gain.value = +e.target.value; if(audioEl) audioEl.volume = +e.target.value; };
 let fs = LS.get("fs", innerWidth < 600 ? 16 : 22);
-const applyFs = () => document.documentElement.style.setProperty("--fs", fs + "px");
+
+/* Les lignes trop longues : on rapetisse un peu, sinon on les coupe en morceaux qui gardent les accords au-dessus des bons mots */
+function restoreRow(el){
+  const o = el._src; if(!o) return;
+  el.replaceChildren(); el.classList.remove("split", "wrap");
+  if(o.ch){ const c = document.createElement("div"); c.className = "ch"; c.append(...o.ch); el.append(c); }
+  if(o.ly != null){ const l = document.createElement("div"); l.className = "ly"; l.textContent = o.ly; el.append(l); }
+}
+function splitRow(el, maxCols){
+  const chEl = el.querySelector(".ch"), lyEl = el.querySelector(".ly");
+  if(!el._src) el._src = {ch: chEl ? [...chEl.childNodes] : null, ly: lyEl ? lyEl.textContent : null};
+  const o = el._src, cs = o.ch ? o.ch.map(n => n.textContent).join("") : "", ls = o.ly || "";
+  const L = Math.max(cs.length, ls.length), sp = (t, i) => i >= t.length || t[i] === " ";
+  const okCut = i => (sp(cs, i) || sp(cs, i - 1)) && (sp(ls, i) || sp(ls, i - 1));
+  const cuts = [0]; let pos = 0;
+  while(L - pos > maxCols){
+    let c = 0;
+    for(let i = pos + maxCols; i > pos + maxCols * 0.4; i--) if(okCut(i) && (sp(ls, i) || sp(ls, i - 1))){ c = i; break; }
+    if(!c) for(let i = pos + maxCols; i > pos; i--) if(okCut(i)){ c = i; break; }
+    if(!c) c = pos + maxCols;
+    cuts.push(c); pos = c;
+  }
+  cuts.push(L);
+  const chunks = []; for(let k = 0; k < cuts.length - 1; k++) chunks.push([cuts[k], cuts[k + 1]]);
+  const chParts = chunks.map(() => []);
+  if(o.ch){ let col = 0;
+    for(const n of o.ch){ const t = n.textContent, st = col; col += t.length;
+      if(n.nodeType === 1){ const k = Math.max(0, chunks.findIndex(([a, b]) => st >= a && st < b)); chParts[k].push([st, n]); continue; }
+      chunks.forEach(([a, b], k) => { const x = Math.max(a, st), y = Math.min(b, col); if(y > x) chParts[k].push([x, document.createTextNode(t.slice(x - st, y - st))]); });
+    } }
+  el.replaceChildren(); el.classList.add("split");
+  chunks.forEach(([a, b], k) => {
+    let skip = 0; while(k > 0 && a + skip < b && sp(cs, a + skip) && sp(ls, a + skip)) skip++;
+    if(o.ch){ const c = document.createElement("div"); c.className = "ch"; let first = true;
+      for(const [x, n] of chParts[k]){ if(n.nodeType === 3 && first && skip){ const cut = Math.max(0, a + skip - x); n.textContent = n.textContent.slice(cut); } if(n.textContent) first = false; c.append(n); }
+      if(c.textContent.trim()) el.append(c); }
+    if(o.ly != null){ const l = document.createElement("div"); l.className = "ly"; l.textContent = ls.slice(a + skip, b) || " "; el.append(l); }
+  });
+}
+let charW = 0;
+function fitRows(){
+  const sh = $("sheet"); if(!sh) return;
+  const ss = getComputedStyle(sh);
+  const probe = document.createElement("span"); probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:inherit"; probe.textContent = "M".repeat(40);
+  sh.append(probe); charW = probe.getBoundingClientRect().width / 40 / fs; probe.remove();
+  for(const {el} of rowEls){
+    restoreRow(el); el.style.fontSize = "";
+    const cs = getComputedStyle(el);
+    const avail = sh.clientWidth - parseFloat(ss.paddingLeft) - parseFloat(ss.paddingRight) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const w = Math.max(0, ...[...el.children].map(c => c.scrollWidth));
+    if(avail <= 0 || w <= avail + 1) continue;
+    const k = avail / w * 0.98;
+    if(k >= 0.8){ el.style.fontSize = (fs * k) + "px"; continue; }
+    splitRow(el, Math.max(8, Math.floor(avail * 0.98 / (charW * fs))));
+  }
+}
+let fitT = null;
+addEventListener("resize", () => { clearTimeout(fitT); fitT = setTimeout(fitRows, 150); });
+document.fonts?.ready?.then(() => fitRows());
+const applyFs = () => { document.documentElement.style.setProperty("--fs", fs + "px"); fitRows(); };
 $("fsDown").onclick = () => { fs = Math.max(12, fs - 2); LS.set("fs", fs); applyFs(); };
 $("fsUp").onclick = () => { fs = Math.min(44, fs + 2); LS.set("fs", fs); applyFs(); };
 const setTr = d => { transpose = ((transpose + d + 17) % 12) - 5; LS.set("tr_" + song.id, transpose); renderSheet(); renderMeta(); lastRow = -1; };
