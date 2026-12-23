@@ -324,10 +324,10 @@ function buildMidi(song, k = 0, cajon = false){
     for(let s = 0; s < steps; s++){
       const t = t0 + s * stepT;
       const kk = vel(st.k[s]), sn = vel(st.s[s]), h = vel(st.h[s]);
-      if(cajon){ // cajon : coup grave, claquement, shaker léger
-        if(kk) hit(t, 36, 50 + 40 * kk);
-        if(sn) hit(t, 38, 25 + 70 * sn);
-        if(h) hit(t, 42, 18 + 22 * h);
+      if(cajon){ // notes du « Cajon Performance » de GarageBand : 44 grave, 46 claquement, 45 bout des doigts
+        if(kk) hit(t, 44, 70 + 40 * kk);
+        if(sn) hit(t, 46, 55 + 55 * sn);
+        if(h) hit(t, 45, 28 + 27 * h);
       } else {
         if(kk) hit(t, 36, 70 + 50 * kk);
         if(sn) hit(t, st.rim ? 37 : 38, 20 + 95 * sn);
@@ -335,7 +335,7 @@ function buildMidi(song, k = 0, cajon = false){
       }
     }
   }
-  const end = (songBars + 1) * barT; hit(end, 36, cajon ? 90 : 115); if(!cajon) hit(end, 49, 115);
+  const end = (songBars + 1) * barT; hit(end, cajon ? 44 : 36, cajon ? 100 : 115); if(!cajon) hit(end, 49, 115);
   // basse
   const bs = [], off = (1 + intro) * barT;
   for(const e of bassEvents(song, k)){
@@ -737,7 +737,7 @@ async function saveFile(filename, data, okMsg){
   try{ await dl.save({filename, data}); toast(okMsg); }
   catch(e){ toast(e?.code === "declined" ? "Téléchargement annulé" : "Téléchargement impossible. Demande-moi le fichier dans le chat."); }
 }
-$("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm${cajonOn ? "-cajon" : ""}.mid`, buildMidi({...song, bpm}, transpose, cajonOn), cajonOn ? "MIDI prêt : cajon et basse, à ouvrir dans GarageBand" : "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
+$("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm${cajonOn ? "-cajon" : ""}.mid`, buildMidi({...song, bpm}, transpose, cajonOn), cajonOn ? "MIDI prêt : dans GarageBand, choisis Percussion > Performance Patches > Cajon" : "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
 $("backupBtn").onclick = () => saveFile(`setlist-sauvegarde.json`, JSON.stringify({app:"setlist-prompteur", version:1, songs:songs.map(s => ({id:s.id, ...fields(s)}))}, null, 1), "Sauvegarde téléchargée");
 $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async e => {
