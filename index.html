@@ -215,14 +215,17 @@ const vel = c => c === "x" ? 1 : c === "o" ? 0.55 : c === "g" ? 0.22 : 0; // g =
 const CHORD = /^\(?[A-G][#b]?(?:m|maj|min|dim|aug|sus|add|M|°|ø)?\d*(?:\(?(?:add|sus|maj|b|#|\+|-)?\d+\)?)*(?:sus\d?)?(?:\/[A-G][#b]?)?\)?$/;
 const FILLER = /^(\||x\d+|\d+x|N\.?C\.?|-+|%|\/)$/i;
 const SECTION = /^\s*(\[.*\]|(intro|verse|couplet|chorus|refrain|pre-?chorus|pré-?refrain|bridge|pont|outro|solo|interlude|fin|instrumental)\b[^a-z]*\d*\s*:?)\s*$/i;
+/* « G/F7 » : deux accords collés par un « / » (ce n'est pas une basse, car F7 n'est pas une note seule) */
+const chordParts = w => CHORD.test(w) ? [w] : (w.includes("/") && w.split("/").every(p => p && CHORD.test(p)) ? w.split("/") : []);
+const isChord = w => chordParts(w).length > 0;
 function isChordLine(line){
   const t = line.trim().split(/\s+/).filter(Boolean);
   if(!t.length) return false;
   let n = 0;
-  for(const w of t){ if(CHORD.test(w)) n++; else if(!FILLER.test(w)) return false; }
+  for(const w of t){ if(isChord(w)) n++; else if(!FILLER.test(w)) return false; }
   return n > 0;
 }
-const chordCount = line => line.trim().split(/\s+/).filter(w => CHORD.test(w)).length;
+const chordCount = line => line.trim().split(/\s+/).reduce((n, w) => n + chordParts(w).length, 0);
 function parseSheet(text, mode){
   const lines = (text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n");
   const rows = []; let bar = 0, capo = 0;
@@ -254,7 +257,7 @@ const IDX = {C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8
 function trNote(n, k){ const i = IDX[n]; if(i === undefined) return n; const j = ((i + k) % 12 + 12) % 12; return (n.includes("b") ? FL : SH)[j]; }
 function transposeLine(line, k){
   if(!k) return line;
-  return line.replace(/\S+/g, w => CHORD.test(w) ? w.replace(/([A-G][#b]?)/g, m => trNote(m, k)) : w);
+  return line.replace(/\S+/g, w => isChord(w) ? w.replace(/([A-G][#b]?)/g, m => trNote(m, k)) : w);
 }
 
 /* ===== Ligne de basse : [temps, durée en temps, degré] ; R = fondamentale (ou basse d'un accord /x), 8 = octave, 7 = septième ===== */
@@ -278,7 +281,7 @@ function chordTimeline(parsed, beats, k){
   const tl = [];
   for(const r of parsed.rows){
     if(r.type !== "line" || r.chords == null) continue;
-    const one = transposeLine(r.chords, k).trim().split(/\s+/).filter(w => CHORD.test(w)), toks = [];
+    const one = transposeLine(r.chords, k).trim().split(/\s+/).flatMap(chordParts), toks = [];
     for(let i = 0; i < (r.rep || 1); i++) toks.push(...one);
     toks.forEach((t, i) => tl.push({beat:r.start * beats + i * r.bars * beats / toks.length, info:chordInfo(t)}));
   }
@@ -519,7 +522,7 @@ function renderSheet(){
         for(const m of transposeLine(r.chords, transpose).matchAll(/(\s+)|(\S+)/g)){
           if(m[1]){ c.append(m[1]); continue; }
           const s = document.createElement("span"); s.textContent = m[2];
-          if(CHORD.test(m[2])){ s.className = "cd"; cds.push(s); }
+          if(isChord(m[2])){ s.className = "cd"; cds.push(s); }
           c.append(s);
         }
         d.append(c); }
