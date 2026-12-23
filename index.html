@@ -75,6 +75,7 @@ button{cursor:pointer}
 .r{position:relative;padding:4px 10px;border-radius:6px;width:max-content;min-width:100%;box-sizing:border-box;transition:background-color .2s}
 .r .ch{color:var(--chord);font-weight:700;white-space:pre}
 .r .ly{white-space:pre}
+.ver{font-size:12px;color:var(--muted);text-align:center}
 .r.split{width:auto}
 .r.split .ch:not(:first-child){margin-top:.25em}
 .r.sec{font-family:var(--f-ui);font-size:.62em;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding-top:18px}
@@ -143,6 +144,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <div class="ver" id="ver">Version 12</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -906,7 +908,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pageshow", e => { if(e.persisted && ctx && ctx.state !== "running") ctx.resume().catch(() => {}); });
 try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch{}
 if("serviceWorker" in navigator && !window.claude && location.protocol !== "file:"){
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).catch(() => {});
 }
 </script>
 
