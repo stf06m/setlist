@@ -1,5 +1,5 @@
 // Setlist Prompteur : garde l'appli sur l'appareil pour qu'elle marche sans connexion.
-const CACHE = "setlist-v16";
+const CACHE = "setlist-v17";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon-180.png", "./icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: "reload"})))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {

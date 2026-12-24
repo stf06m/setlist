@@ -146,7 +146,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 16</div>
+      <div class="ver" id="ver">Version 17</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -244,9 +244,10 @@ function isChordLine(line){
 const fmtBars = v => Number.isInteger(v) ? String(v) : v.toFixed(1).replace(".", ",");
 const tokUnits = w => tokParts(w).reduce((u, p) => u + p.beats, 0) / 4;
 const chordCount = line => joinColons(line).trim().split(/\s+/).reduce((u, w) => u + tokUnits(w), 0);
+const TEMPO_LINE = /^\s*[\[(]?\s*tempo\s*[:=]?\s*(\d{2,3})\s*(?:bpm)?\s*[\])]?\s*$/i;
 function parseSheet(text, mode){
   const lines = (text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n");
-  const rows = []; let bar = 0, capo = 0;
+  const rows = [], tempos = []; let bar = 0, capo = 0;
   const fixed = mode && !String(mode).startsWith("auto") ? +mode : 0;
   const per = mode === "auto2" ? 2 : 1;
   for(let i = 0; i < lines.length; i++){
@@ -254,19 +255,21 @@ function parseSheet(text, mode){
     if(!L.trim()){ if(rows.length && rows[rows.length-1].type !== "sp") rows.push({type:"sp", bars:0}); continue; }
     const cm = L.match(/^\s*capo\s*:?\s*(\d+)/i);
     if(cm){ capo = +cm[1]; rows.push({type:"sec", text:L.trim(), bars:0}); continue; }
+    const tm = L.match(TEMPO_LINE);
+    if(tm){ tempos.push({bar, bpm:+tm[1]}); rows.push({type:"sec", text:"Tempo " + tm[1], bars:0}); continue; }
     if(SECTION.test(L)){ rows.push({type:"sec", text:L.trim().replace(/^\[|\]$/g, ""), bars:0}); continue; }
     let chords = null, lyric = null;
     if(isChordLine(L)){
       chords = L;
       const nx = lines[i+1];
-      if(nx !== undefined && nx.trim() && !isChordLine(nx) && !SECTION.test(nx)){ lyric = nx.replace(/\s+$/, ""); i++; }
+      if(nx !== undefined && nx.trim() && !isChordLine(nx) && !SECTION.test(nx) && !TEMPO_LINE.test(nx)){ lyric = nx.replace(/\s+$/, ""); i++; }
     } else lyric = L;
     const rm = chords && chords.match(/(?:^|\s)(?:x\s?(\d+)|(\d+)\s?x)(?=\s|$)/i), repN = rm ? Math.max(1, +(rm[1] || rm[2])) : 1;
     const bars = (fixed || (chords ? Math.max(1, chordCount(chords)) * per : 2 * per)) * repN;
     rows.push({type:"line", chords, lyric, bars, start:bar, rep:repN}); bar += bars;
   }
   while(rows.length && rows[rows.length-1].type === "sp") rows.pop();
-  return {rows, total:bar, capo};
+  return {rows, total:bar, capo, tempos};
 }
 
 /* ===== Transposition ===== */
@@ -379,10 +382,11 @@ function buildMidi(song, k = 0, cajon = false){
     const t = off + Math.round(e.beat * PPQ);
     bs.push([t, 0x91, e.note, e.v]); bs.push([t + Math.max(60, Math.round(e.dur * PPQ) - 30), 0x81, e.note, 0]);
   }
-  const us = Math.round(60000000 / song.bpm);
-  const conductor = track([...txt(0x03, song.title || "Accompagnement"),
-    0, 0xFF, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255,
-    0, 0xFF, 0x58, 4, st.beats, 2, 24, 8], []);
+  const tmp = b => { const us = Math.round(60000000 / b); return [0xFF, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255]; };
+  const cm = [...txt(0x03, song.title || "Accompagnement"), 0, ...tmp(song.bpm), 0, 0xFF, 0x58, 4, st.beats, 2, 24, 8];
+  { const r = song.bpm / (+song.origBpm || song.bpm); let last = 0;
+    for(const tc of [...(parsed.tempos || [])].sort((a, b) => a.bar - b.bar)){ const t = Math.round((tc.bar + 1 + intro) * barT); cm.push(...vlq(t - last), ...tmp(tc.bpm * r)); last = t; } }
+  const conductor = track(cm, []);
   const drums = track(txt(0x03, "Batterie"), dr);
   const bass = track([...txt(0x03, "Basse"), 0, 0xC1, 33], bs);
   return new Uint8Array([0x4D,0x54,0x68,0x64,0,0,0,6,0,1,0,3,(PPQ>>8)&255,PPQ&255, ...conductor, ...drums, ...bass]);
@@ -628,6 +632,21 @@ let playing = false, schedTimer = null, raf = 0, nextT = 0, stepI = 0, countStep
 let basePos = 0, baseT = 0, nudge = 0, audioEl = null, audioURL = null, wake = null, src = "synth";
 const st = () => STYLES[song.style] || STYLES.rock;
 const secPerBar = () => 60 / bpm * st().beats;
+/* Changements de tempo (« Tempo 170 » dans la grille). Les mesures « absolues » partent du début de la lecture (décompte compris). */
+function tempoSegs(){
+  const r = bpm / (+song.bpm || bpm), segs = [{a:0, bpm}];
+  for(const t of (parsed && parsed.tempos) || []) segs.push({a:t.bar + lead(), bpm:t.bpm * r});
+  return segs.sort((x, y) => x.a - y.a);
+}
+function secAt(A){ const segs = tempoSegs(), B = st().beats; let t = 0;
+  for(let i = 0; i < segs.length; i++){ const a = segs[i].a, b = i + 1 < segs.length ? segs[i + 1].a : Infinity;
+    if(A <= a) break; t += (Math.min(A, b) - a) * B * 60 / segs[i].bpm; }
+  return t; }
+function barAt(T){ const segs = tempoSegs(), B = st().beats; let t = 0;
+  for(let i = 0; i < segs.length; i++){ const a = segs[i].a, b = i + 1 < segs.length ? segs[i + 1].a : Infinity, d = (b - a) * B * 60 / segs[i].bpm;
+    if(T < t + d || b === Infinity) return a + (T - t) * segs[i].bpm / (B * 60); t += d; }
+  return 0; }
+const bpmAtBeat = beat => { const A = beat / st().beats + lead(); let v = bpm; for(const g of tempoSegs()) if(A >= g.a - 1e-6) v = g.bpm; return v; };
 const lead = () => 1 + (+song.intro || 0); // décompte + intro
 
 function schedule(){
@@ -639,13 +658,13 @@ function schedule(){
       if(cajonOn){ if(k) cajonBass(nextT, .8 * k + .2); if(sn) cajonSlap(nextT, sn); if(h) shaker(nextT, h); }
       else { if(k) kick(nextT, .9 * k + .1); if(sn) (S.rim ? rim : snare)(nextT, sn); if(h) hat(nextT, h); }
       const be = bassOn && bassMap.get(Math.round((beat0 + stepI / S.spb) * 12));
-      if(be) bassNote(nextT, be.note, be.dur * 60 / bpm, be.v / 127); }
-    nextT += 60 / bpm / S.spb; stepI++;
+      if(be) bassNote(nextT, be.note, be.dur * 60 / bpmAtBeat(beat0 + stepI / S.spb), be.v / 127); }
+    nextT += 60 / (stepI < 0 ? bpm : bpmAtBeat(beat0 + stepI / S.spb)) / S.spb; stepI++;
   }
 }
 function pos(){
-  if(src === "mp3" && audioEl) return audioEl.currentTime / secPerBar() - lead() + nudge;
-  return basePos + (ctx.currentTime - baseT) / secPerBar() + nudge;
+  if(src === "mp3" && audioEl) return barAt(audioEl.currentTime) - lead() + nudge;
+  return barAt(secAt(basePos + lead()) + ctx.currentTime - baseT) - lead() + nudge;
 }
 async function play(){
   if(!parsed.total){ toast("Ajoute d'abord des accords et paroles avec « Modifier »."); return; }
@@ -664,7 +683,7 @@ async function play(){
     try{ await audioEl.play(); }
     catch{ try{ audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value; audioEl.onended = () => stop(); await audioEl.play(); }
       catch{ toast("Lecture du MP3 impossible. Touche lecture une nouvelle fois."); return; } }
-    if(from != null) audioEl.currentTime = Math.max(0, (from + lead() - 1) * secPerBar());
+    if(from != null) audioEl.currentTime = Math.max(0, secAt(from + lead() - 1));
   } else {
     baseT = ctx.currentTime + .08; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
     beat0 = (from == null ? -(+song.intro || 0) : from) * S.beats;
@@ -833,7 +852,7 @@ async function saveFile(filename, data, okMsg){
   try{ await dl.save({filename, data}); toast(okMsg); }
   catch(e){ toast(e?.code === "declined" ? "Téléchargement annulé" : "Téléchargement impossible. Demande-moi le fichier dans le chat."); }
 }
-$("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm${cajonOn ? "-cajon" : ""}.mid`, buildMidi({...song, bpm}, transpose, cajonOn), cajonOn ? "MIDI prêt : dans GarageBand, choisis Percussion > Performance Patches > Cajon" : "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
+$("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm${cajonOn ? "-cajon" : ""}.mid`, buildMidi({...song, bpm, origBpm:song.bpm}, transpose, cajonOn), cajonOn ? "MIDI prêt : dans GarageBand, choisis Percussion > Performance Patches > Cajon" : "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
 $("backupBtn").onclick = () => saveFile(`setlist-sauvegarde.json`, JSON.stringify({app:"setlist-prompteur", version:1, songs:songs.map(s => ({id:s.id, ...fields(s)}))}, null, 1), "Sauvegarde téléchargée");
 $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async e => {
