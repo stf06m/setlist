@@ -132,6 +132,12 @@ input[type=range]{accent-color:var(--accent);width:90px}
   .bar{gap:10px 12px}
   input[type=range]{width:70px}
 }
+.app{transition:grid-template-columns .25s}
+body.live .app{grid-template-columns:0 minmax(0,1fr)}
+body.live .side{visibility:hidden;overflow:hidden;border:0}
+body.live .top-actions,body.live .menu{display:none}
+body.live .top{padding-block:6px}
+@media (max-width:820px){body.live .app{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -146,7 +152,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 17</div>
+      <div class="ver" id="ver">Version 18</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -667,6 +673,7 @@ function pos(){
   return barAt(secAt(basePos + lead()) + ctx.currentTime - baseT) - lead() + nudge;
 }
 async function play(){
+  liveOn();
   if(!parsed.total){ toast("Ajoute d'abord des accords et paroles avec « Modifier »."); return; }
   ensureCtx(); try{ await ctx.resume(); }catch{}
   if(ctx.state !== "running") await freshCtx();
@@ -676,13 +683,13 @@ async function play(){
   const S = st(); countSteps = S.beats * S.spb;
   if(src === "mp3"){
     const blob = await audioGet(song.id);
-    if(!blob){ toast("Aucun MP3 pour cette chanson."); return; }
+    if(!blob){ toast("Aucun MP3 pour cette chanson."); liveOff(); return; }
     if(audioURL) URL.revokeObjectURL(audioURL);
     audioURL = URL.createObjectURL(blob); audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value;
     audioEl.onended = () => stop();
     try{ await audioEl.play(); }
     catch{ try{ audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value; audioEl.onended = () => stop(); await audioEl.play(); }
-      catch{ toast("Lecture du MP3 impossible. Touche lecture une nouvelle fois."); return; } }
+      catch{ toast("Lecture du MP3 impossible. Touche lecture une nouvelle fois."); liveOff(); return; } }
     if(from != null) audioEl.currentTime = Math.max(0, secAt(from + lead() - 1));
   } else {
     baseT = ctx.currentTime + .08; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
@@ -696,8 +703,8 @@ async function play(){
   if(/iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document && !LS.get("iosTip", false)){ LS.set("iosTip", true); toast("Pas de son ? Désactive le mode silencieux de l'iPhone."); }
   raf = requestAnimationFrame(frame);
 }
-function stop(){
-  playing = false; clearInterval(schedTimer); cancelAnimationFrame(raf);
+function stop(keepLive){
+  playing = false; if(!keepLive) liveOff(); clearInterval(schedTimer); cancelAnimationFrame(raf);
   if(audioEl){ audioEl.pause(); audioEl = null; }
   try{ wake?.release(); }catch{} wake = null;
   setIcon(); $("countin").hidden = true;
@@ -770,7 +777,7 @@ function updateChip(){
 function pickStart(i){
   startRow = (startRow === i && !playing) ? null : i;
   markStart(); updateChip();
-  if(playing){ stop(); play(); return; }
+  if(playing){ stop(true); play(); return; }
   if(startRow != null){ const sh = $("sheet"); sh.scrollTop = Math.max(0, rowEls[i].el.offsetTop - sh.clientHeight * .3); toast(`Départ : ${rowEls[i].label}. Appuie sur lecture.`); }
 }
 $("startChip").onclick = () => { startRow = null; markStart(); updateChip(); if(!playing) $("sheet").scrollTop = 0; };
@@ -865,12 +872,19 @@ $("importFile").onchange = async e => {
 };
 
 /* ===== Commandes ===== */
+/* Mode scène : pendant la lecture, la liste se retire et l'écran passe en plein écran (si l'appareil le permet). */
+function liveOn(){ document.body.classList.add("live"); const d = document.documentElement;
+  try{ if(!document.fullscreenElement && !document.webkitFullscreenElement){ const r = (d.requestFullscreen || d.webkitRequestFullscreen)?.call(d); r?.catch?.(() => {}); } }catch{}
+  setTimeout(fitRows, 300); }
+function liveOff(){ if(!document.body.classList.contains("live")) return; document.body.classList.remove("live");
+  try{ if(document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); else if(document.webkitFullscreenElement) document.webkitExitFullscreen?.(); }catch{}
+  setTimeout(fitRows, 300); }
 $("playBtn").onclick = () => playing ? stop() : play();
 $("bpmDown").onclick = () => setBpm(bpm - 2);
 $("bpmUp").onclick = () => setBpm(bpm + 2);
 $("prevRow").onclick = () => jumpRow(-1);
 $("nextRow").onclick = () => jumpRow(1);
-$("source").onchange = e => { LS.set("src_" + song.id, e.target.value); if(playing){ stop(); play(); } };
+$("source").onchange = e => { LS.set("src_" + song.id, e.target.value); if(playing){ stop(true); play(); } };
 const showBass = () => { $("bassBtn").setAttribute("aria-pressed", String(bassOn)); $("bassBtn").textContent = bassOn ? "Basse : oui" : "Basse : non"; };
 $("bassBtn").onclick = () => { bassOn = !bassOn; LS.set("bass", bassOn); showBass(); }; showBass();
 const showCajon = () => { $("cajonBtn").setAttribute("aria-pressed", String(cajonOn)); $("cajonBtn").textContent = cajonOn ? "Cajon : oui" : "Cajon : non"; };
