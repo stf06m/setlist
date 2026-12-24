@@ -89,6 +89,8 @@ button{cursor:pointer}
 .r.start{box-shadow:inset 4px 0 0 var(--accent)}
 #bassBtn[aria-pressed="false"],#cajonBtn[aria-pressed="false"]{color:var(--muted)}
 .chip{border:1px solid var(--accent);color:var(--chord);background:var(--hl);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px}
+.introInfo{font-family:var(--f-ui);display:flex;flex-direction:column;gap:2px;margin:4px 0 14px;padding:8px 12px;border-radius:10px;background:var(--panel, rgba(127,127,127,.12));color:var(--muted);font-size:14px}
+.introInfo b{color:var(--fg, inherit);font-size:15px}
 .empty{font-family:var(--f-ui);color:var(--muted);max-width:44ch;font-size:16px;line-height:1.5;padding:24px 10px}
 .countin{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font-family:var(--f-display);font-weight:800;font-size:min(28vw,200px);color:var(--accent);opacity:.9}
 /* ---------- transport ---------- */
@@ -144,7 +146,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 13</div>
+      <div class="ver" id="ver">Version 14</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -523,6 +525,24 @@ function renderSheet(){
   parsed = parseSheet(song.sheet, song.lineMode);
   const sh = $("sheet"); sh.innerHTML = ""; rowEls = [];
   if(!parsed.rows.length){ sh.innerHTML = '<p class="empty">Pas encore de texte. Appuie sur « Modifier » et colle les accords et paroles copiés depuis Ultimate Guitar.</p>'; return; }
+  /* En haut de la partition : combien de mesures avant de chanter */
+  { const isLabel = t => /:\s*$/.test(t) || /^\s*\(?\s*(intro|riff|solo|outro|instrumental|interlude|break|pont|bridge)\b/i.test(t);
+    let pre = null, inIntro = false, endIntro = false, instru = false;
+    for(const r of parsed.rows){
+      if(r.type === "sec"){ if(inIntro) endIntro = true; inIntro = /intro/i.test(r.text); continue; }
+      if(r.type !== "line") continue;
+      const sung = r.lyric && r.lyric.trim() && !isLabel(r.lyric);
+      if(endIntro || (sung && (!inIntro || instru))){ pre = r.start; break; }
+      if(r.chords != null && !sung) instru = true;
+    }
+    if(pre == null) pre = 0;
+    const it = +song.intro || 0, tot = pre + it;
+    const b = document.createElement("div"); b.className = "introInfo";
+    const parts = ["Décompte : 1 mesure"];
+    if(it) parts.push("intro jouée par l'accompagnement : " + fmtBars(it) + (it > 1 ? " mesures" : " mesure"));
+    if(pre) parts.push("intro de la grille : " + fmtBars(pre) + (pre > 1 ? " mesures" : " mesure"));
+    b.innerHTML = "<b>" + (tot ? fmtBars(tot) + (tot > 1 ? " mesures" : " mesure") + " d'intro avant le chant" : "Le chant démarre tout de suite") + "</b><span>" + parts.join(" · ") + "</span>";
+    sh.append(b); }
   let secLabel = "Début", pend = []; const counts = {};
   for(const r of parsed.rows){
     const d = document.createElement("div"); d.className = "r " + (r.type === "line" ? "" : r.type);
