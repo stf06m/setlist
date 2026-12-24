@@ -146,7 +146,7 @@ input[type=range]{accent-color:var(--accent);width:90px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 15</div>
+      <div class="ver" id="ver">Version 16</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -225,9 +225,12 @@ const DUR = /^(.+)\*(\d+(?:[.,]\d+)?)$/;
 /* Pause : « N.C. » (ou STOP) = la batterie et la basse s'arrêtent le temps de cette mesure */
 const REST = /^(N\.?C\.?|STOP|PAUSE|SILENCE)$/i;
 const isRest = w => REST.test((w.match(DUR) || [, w])[1]);
-const onePart = (p, dflt) => { const m = p.match(DUR), c = m ? m[1] : p; return c && (CHORD.test(c) || REST.test(c)) ? {c, beats: m ? parseFloat(m[2].replace(",", ".")) : dflt} : null; };
+/* Accord arrêté : « F. » = l'accord est frappé sur le 1er temps, puis tout s'arrête jusqu'à la fin de sa durée */
+const onePart = (p, dflt) => { const m = p.match(DUR); let c = m ? m[1] : p, stab = false;
+  if(c && !REST.test(c) && c.length > 1 && c.endsWith(".") && CHORD.test(c.slice(0, -1))){ c = c.slice(0, -1); stab = true; }
+  return c && (CHORD.test(c) || REST.test(c)) ? {c, stab, beats: m ? parseFloat(m[2].replace(",", ".")) : dflt} : null; };
 const groupParts = (w, sep) => { if(!w.includes(sep)) return null; const ps = w.split(sep).map(p => onePart(p, 2)); return ps.every(Boolean) ? ps : null; };
-const tokParts = w => groupParts(w, ":") || (CHORD.test(w) || REST.test(w) ? [{c:w, beats:4}] : groupParts(w, "/") || (DUR.test(w) && onePart(w, 4) ? [onePart(w, 4)] : []));
+const tokParts = w => groupParts(w, ":") || (CHORD.test(w) || REST.test(w) ? [{c:w, beats:4}] : /\.$/.test(w) && onePart(w, 4) ? [onePart(w, 4)] : groupParts(w, "/") || (DUR.test(w) && onePart(w, 4) ? [onePart(w, 4)] : []));
 const chordParts = w => tokParts(w).map(p => p.c);
 const isChord = w => tokParts(w).length > 0;
 const joinColons = l => l.replace(/\s*:\s*/g, ":");
@@ -300,14 +303,15 @@ function chordTimeline(parsed, beats, k){
     const one = joinColons(transposeLine(r.chords, k)).trim().split(/\s+/).filter(isChord), toks = [];
     for(let i = 0; i < (r.rep || 1); i++) toks.push(...one);
     const U = toks.reduce((u, t) => u + tokUnits(t), 0), per = r.bars * beats / U; let at = r.start * beats;
-    toks.forEach(t => { const ps = tokParts(t), w = tokUnits(t) * per, B = ps.reduce((u, p) => u + p.beats, 0); let a = at; ps.forEach(p => { tl.push({beat:a, info:chordInfo(p.c), rest:REST.test(p.c)}); a += w * p.beats / B; }); at += w; });
+    toks.forEach(t => { const ps = tokParts(t), w = tokUnits(t) * per, B = ps.reduce((u, p) => u + p.beats, 0); let a = at; ps.forEach(p => { tl.push({beat:a, info:chordInfo(p.c), rest:REST.test(p.c), stab:p.stab}); a += w * p.beats / B; }); at += w; });
   }
   return tl;
 }
 /* Plages de silence (en temps depuis le début du texte) */
 function restRanges(parsed, beats){
   const tl = chordTimeline(parsed, beats, 0), out = [];
-  tl.forEach((e, i) => { if(!e.info && e.rest) out.push([e.beat, i + 1 < tl.length ? tl[i + 1].beat : parsed.total * beats]); });
+  tl.forEach((e, i) => { const end = i + 1 < tl.length ? tl[i + 1].beat : parsed.total * beats;
+    if(!e.info && e.rest) out.push([e.beat, end]); else if(e.stab && end > e.beat + 1) out.push([e.beat + 1, end]); });
   return out;
 }
 const inRest = (rr, beat) => rr.some(([a, b]) => beat >= a - 1e-6 && beat < b - 1e-6);
@@ -317,8 +321,10 @@ function bassEvents(song, k = 0){
   const S = STYLES[song.style] || STYLES.rock, parsed = parseSheet(song.sheet, song.lineMode);
   const tl = chordTimeline(parsed, S.beats, k + (parsed.capo || 0)), pat = BASS[song.style] || BASS.rock, out = [];
   if(!tl.length) return out;
-  let ci = 0;
+  let ci = 0; const rr = restRanges(parsed, S.beats);
   const add = (beat, d, deg, v) => {
+    if(inRest(rr, beat)) return;
+    for(const [a] of rr) if(a > beat + 1e-6) d = Math.min(d, a - beat);
     while(ci + 1 < tl.length && tl[ci + 1].beat <= beat + 1e-6) ci++;
     const c = tl[ci]; if(c.beat > beat + 1e-6 || !c.info) return;
     const next = tl[ci + 1]?.beat; if(next != null && next > beat) d = Math.min(d, next - beat);
