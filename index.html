@@ -156,7 +156,7 @@ body.live .top{padding-block:6px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 19</div>
+      <div class="ver" id="ver">Version 20</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -620,6 +620,17 @@ function ensureCtx(){
   master = ctx.createGain(); master.gain.value = +$("vol").value; master.connect(ctx.destination);
   noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noise.getChannelData(0); for(let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  /* Son inaudible permanent : garde la liaison Bluetooth éveillée pour que le premier coup ne soit pas mangé. */
+  try{ const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 40; g.gain.value = 0.00002; o.connect(g).connect(ctx.destination); o.start(); }catch{}
+  audioOnSince = 0;
+}
+let audioOnSince = 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* Laisse au son (enceinte Bluetooth comprise) le temps de se réveiller avant le premier coup. */
+async function warmUp(){
+  if(!audioOnSince && ctx && ctx.state === "running") audioOnSince = performance.now();
+  const wait = 900 - (performance.now() - audioOnSince);
+  if(wait > 0) await sleep(wait);
 }
 function env(g, t, peak, dec){ g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.001, t + dec); }
 function nz(t, type, f, peak, dec){ const s = ctx.createBufferSource(); s.buffer = noise; const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; const g = ctx.createGain(); env(g, t, peak, dec); s.connect(fl).connect(g).connect(master); s.start(t); s.stop(t + dec + .02); }
@@ -688,6 +699,7 @@ async function play(){
   if(!parsed.total){ toast("Ajoute d'abord des accords et paroles avec « Modifier »."); return; }
   ensureCtx(); try{ await ctx.resume(); }catch{}
   if(ctx.state !== "running") await freshCtx();
+  await warmUp(); if(playing) return;
   src = $("source").value; nudge = 0; lastRow = -1;
   const from = startRow != null && rowEls[startRow] ? rowEls[startRow].r.start : null;
   countEnd = from == null ? -(+song.intro || 0) : from;
@@ -697,7 +709,8 @@ async function play(){
     if(!blob){ toast("Aucun MP3 pour cette chanson."); liveOff(); return; }
     if(audioURL) URL.revokeObjectURL(audioURL);
     audioURL = URL.createObjectURL(blob); audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value;
-    audioEl.onended = () => stop();
+    audioEl.onended = () => stop(); audioEl.preload = "auto";
+    await new Promise(r => { if(audioEl.readyState >= 3) return r(); audioEl.oncanplaythrough = r; setTimeout(r, 1500); });
     try{ await audioEl.play(); }
     catch{ try{ audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value; audioEl.onended = () => stop(); await audioEl.play(); }
       catch{ toast("Lecture du MP3 impossible. Touche lecture une nouvelle fois."); liveOff(); return; } }
