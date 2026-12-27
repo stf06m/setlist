@@ -156,7 +156,7 @@ body.live .top{padding-block:6px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 20</div>
+      <div class="ver" id="ver">Version 21</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -321,10 +321,11 @@ function chordTimeline(parsed, beats, k){
   return tl;
 }
 /* Plages de silence (en temps depuis le début du texte) */
-function restRanges(parsed, beats){
+/* drums = true : un accord « C. » coupe aussi la percussion sur son propre temps (silence complet). */
+function restRanges(parsed, beats, drums = false){
   const tl = chordTimeline(parsed, beats, 0), out = [];
   tl.forEach((e, i) => { const end = i + 1 < tl.length ? tl[i + 1].beat : parsed.total * beats;
-    if(!e.info && e.rest) out.push([e.beat, end]); else if(e.stab && end > e.beat + 1) out.push([e.beat + 1, end]); });
+    if(!e.info && e.rest) out.push([e.beat, end]); else if(e.stab && (drums ? end > e.beat : end > e.beat + 1)) out.push([drums ? e.beat : e.beat + 1, end]); });
   return out;
 }
 const inRest = (rr, beat) => rr.some(([a, b]) => beat >= a - 1e-6 && beat < b - 1e-6);
@@ -367,7 +368,7 @@ function buildMidi(song, k = 0, cajon = false){
   const hit = (t, note, v) => { dr.push([t, 0x99, note, Math.round(v)]); dr.push([t + 60, 0x89, note, 0]); };
   for(let b = 0; b < st.beats; b++) hit(b * PPQ, 37, b ? 80 : 110); // décompte (side stick)
   const intro = +song.intro || 0, songBars = intro + Math.max(parsed.total, 1);
-  const rr = restRanges(parsed, st.beats);
+  const rr = restRanges(parsed, st.beats, true);
   for(let bar = 0; bar < songBars; bar++){
     const t0 = (bar + 1) * barT;
     for(let s = 0; s < steps; s++){
@@ -719,7 +720,7 @@ async function play(){
     baseT = ctx.currentTime + .08; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
     beat0 = (from == null ? -(+song.intro || 0) : from) * S.beats;
     bassMap = new Map(bassEvents(song, transpose).map(e => [Math.round(e.beat * 12), e]));
-    restMap = restRanges(parsed, S.beats);
+    restMap = restRanges(parsed, S.beats, true);
     if(src === "synth"){ schedule(); schedTimer = setInterval(schedule, 25); }
   }
   playing = true; setIcon();
