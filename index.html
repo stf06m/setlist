@@ -156,7 +156,7 @@ body.live .top{padding-block:6px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 22</div>
+      <div class="ver" id="ver">Version 23</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -684,7 +684,7 @@ const lead = () => 1 + (+song.intro || 0); // décompte + intro
 
 function schedule(){
   const S = st(), steps = S.beats * S.spb;
-  while(nextT < ctx.currentTime + .12){
+  while(nextT < ctx.currentTime + .3){ // marge : l'écran qui passe en plein écran ne doit pas retarder les premiers coups
     if(stepI < 0){ const k = stepI + countSteps; if(k % S.spb === 0) stick(nextT, k === 0); }
     else { const s = stepI % steps, quiet = inRest(restMap, beat0 + stepI / S.spb);
       const k = quiet ? 0 : vel(S.k[s]), sn = quiet ? 0 : vel(S.s[s]), h = quiet ? 0 : vel(S.h[s]);
@@ -732,7 +732,7 @@ async function play(){
     if(from != null) audioEl.currentTime = Math.max(0, secAt(from + lead() - 1));
     }
   } else {
-    baseT = ctx.currentTime + .08; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
+    baseT = ctx.currentTime + .4; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
     beat0 = (from == null ? -(+song.intro || 0) : from) * S.beats;
     bassMap = new Map(bassEvents(song, transpose).map(e => [Math.round(e.beat * 12), e]));
     restMap = restRanges(parsed, S.beats, true);
