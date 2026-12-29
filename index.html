@@ -156,7 +156,7 @@ body.live .top{padding-block:6px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 21</div>
+      <div class="ver" id="ver">Version 22</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -617,6 +617,7 @@ async function freshCtx(){
 }
 function ensureCtx(){
   if(ctx && ctx.state !== "closed") return;
+  try{ if(navigator.audioSession) navigator.audioSession.type = "playback"; }catch{} // iPhone/iPad : joue même en mode silencieux
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   master = ctx.createGain(); master.gain.value = +$("vol").value; master.connect(ctx.destination);
   noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
@@ -659,6 +660,9 @@ function bassNote(t, m, d, v){
 let bassMap = new Map(), beat0 = 0, bassOn = LS.get("bass", true), cajonOn = LS.get("cajon", false); let restMap = [];
 let playing = false, schedTimer = null, raf = 0, nextT = 0, stepI = 0, countSteps = 0;
 let basePos = 0, baseT = 0, nudge = 0, audioEl = null, audioURL = null, wake = null, src = "synth";
+/* MP3 joué par Web Audio : départ programmé à l'échantillon près, après réveil du son (Bluetooth). */
+let mp3Src = null, mp3T0 = 0, mp3Off = 0, mp3Cache = {id:null, size:0, buf:null};
+const outLat = () => (ctx && (ctx.outputLatency || 0)) || 0;
 const st = () => STYLES[song.style] || STYLES.rock;
 const secPerBar = () => 60 / bpm * st().beats;
 /* Changements de tempo (« Tempo 170 » dans la grille). Les mesures « absolues » partent du début de la lecture (décompte compris). */
@@ -692,6 +696,7 @@ function schedule(){
   }
 }
 function pos(){
+  if(src === "mp3" && mp3Src) return barAt(Math.max(0, ctx.currentTime - mp3T0 - outLat()) + mp3Off) - lead() + nudge;
   if(src === "mp3" && audioEl) return barAt(audioEl.currentTime) - lead() + nudge;
   return barAt(secAt(basePos + lead()) + ctx.currentTime - baseT) - lead() + nudge;
 }
@@ -708,6 +713,15 @@ async function play(){
   if(src === "mp3"){
     const blob = await audioGet(song.id);
     if(!blob){ toast("Aucun MP3 pour cette chanson."); liveOff(); return; }
+    let buf = mp3Cache.id === song.id && mp3Cache.size === blob.size ? mp3Cache.buf : null;
+    if(!buf){ try{ buf = await ctx.decodeAudioData(await blob.arrayBuffer()); mp3Cache = {id:song.id, size:blob.size, buf}; }catch{ buf = null; } }
+    if(buf && ctx.state === "running"){
+      const node = ctx.createBufferSource(); node.buffer = buf; node.connect(master);
+      mp3Off = from != null ? Math.max(0, secAt(from + lead() - 1)) : 0;
+      mp3T0 = ctx.currentTime + .3; node.start(mp3T0, mp3Off);
+      node.onended = () => { if(mp3Src === node && playing) stop(); };
+      mp3Src = node;
+    } else {
     if(audioURL) URL.revokeObjectURL(audioURL);
     audioURL = URL.createObjectURL(blob); audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value;
     audioEl.onended = () => stop(); audioEl.preload = "auto";
@@ -716,6 +730,7 @@ async function play(){
     catch{ try{ audioEl = new Audio(audioURL); audioEl.volume = +$("vol").value; audioEl.onended = () => stop(); await audioEl.play(); }
       catch{ toast("Lecture du MP3 impossible. Touche lecture une nouvelle fois."); liveOff(); return; } }
     if(from != null) audioEl.currentTime = Math.max(0, secAt(from + lead() - 1));
+    }
   } else {
     baseT = ctx.currentTime + .08; basePos = from == null ? -lead() : from - 1; nextT = baseT; stepI = -countSteps;
     beat0 = (from == null ? -(+song.intro || 0) : from) * S.beats;
@@ -731,6 +746,7 @@ async function play(){
 function stop(keepLive){
   playing = false; if(!keepLive) liveOff(); clearInterval(schedTimer); cancelAnimationFrame(raf);
   if(audioEl){ audioEl.pause(); audioEl = null; }
+  if(mp3Src){ const n = mp3Src; mp3Src = null; try{ n.onended = null; n.stop(); }catch{} }
   try{ wake?.release(); }catch{} wake = null;
   setIcon(); $("countin").hidden = true;
   rowEls.forEach(x => x.el.classList.remove("on", "past"));
