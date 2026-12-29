@@ -156,7 +156,7 @@ body.live .top{padding-block:6px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 23</div>
+      <div class="ver" id="ver">Version 24</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -597,6 +597,11 @@ function renderSheet(){
           if(isChord(m[2])){ s.className = "cd"; s._u = tokUnits(m[2]); cds.push(s); }
           c.append(s);
         }
+        /* « F : Fm7 » écrit avec des espaces : les deux accords se partagent la mesure, comme pour la musique. */
+        { const J = joinColons(transposeLine(r.chords, transpose)).trim().split(/\s+/).filter(isChord); let di = 0;
+          for(const t of J){ const ps = tokParts(t);
+            if(di < cds.length && cds[di].textContent === t){ cds[di]._u = tokUnits(t); di++; continue; }
+            for(const pp of ps){ if(di < cds.length){ cds[di]._u = pp.beats / 4; di++; } } } }
         d.append(c); }
       if(r.lyric != null){ const l = document.createElement("div"); l.className = "ly"; l.textContent = r.lyric; d.append(l); }
       const i = rowEls.push({el:d, r, label:secLabel, cds}) - 1;
