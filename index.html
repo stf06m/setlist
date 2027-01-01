@@ -156,7 +156,7 @@ body.live .top{padding-block:6px}
       <button class="btn primary" id="newBtn">+ Nouvelle chanson</button>
       <div class="row2"><button class="btn" id="backupBtn">Sauvegarder</button><button class="btn" id="importBtn">Importer</button></div>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <div class="ver" id="ver">Version 24</div>
+      <div class="ver" id="ver">Version 25</div>
     </div>
   </aside>
   <div class="drawer-scrim" id="drawerScrim"></div>
@@ -166,6 +166,7 @@ body.live .top{padding-block:6px}
     <div class="title-wrap"><h1 class="song-title" id="songTitle">—</h1><div class="song-meta" id="songMeta"></div></div>
     <div class="top-actions">
       <button class="btn wide" id="midiBtn">Fichier MIDI</button>
+      <button class="btn" id="copyBtn">Copier</button>
       <button class="btn" id="editBtn">Modifier</button>
     </div>
   </header>
@@ -906,6 +907,14 @@ async function saveFile(filename, data, okMsg){
   catch(e){ toast(e?.code === "declined" ? "Téléchargement annulé" : "Téléchargement impossible. Demande-moi le fichier dans le chat."); }
 }
 $("midiBtn").onclick = () => saveFile(`${slug(song.title)}-${bpm}bpm${cajonOn ? "-cajon" : ""}.mid`, buildMidi({...song, bpm, origBpm:song.bpm}, transpose, cajonOn), cajonOn ? "MIDI prêt : dans GarageBand, choisis Percussion > Performance Patches > Cajon" : "MIDI prêt : batterie et basse, à ouvrir dans GarageBand");
+/* Copier la partition (accords + paroles) dans le presse-papiers */
+$("copyBtn").onclick = async () => {
+  const txt = song && song.sheet || ""; if(!txt.trim()){ toast("Pas de partition à copier."); return; }
+  try{ await navigator.clipboard.writeText(txt); toast("Partition copiée"); }
+  catch{ const ta = document.createElement("textarea"); ta.value = txt; ta.setAttribute("readonly",""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.append(ta); ta.select(); ta.setSelectionRange(0, txt.length);
+    let ok = false; try{ ok = document.execCommand("copy"); }catch{} ta.remove(); toast(ok ? "Partition copiée" : "Copie impossible sur cet appareil."); }
+};
 $("backupBtn").onclick = () => saveFile(`setlist-sauvegarde.json`, JSON.stringify({app:"setlist-prompteur", version:1, songs:songs.map(s => ({id:s.id, ...fields(s)}))}, null, 1), "Sauvegarde téléchargée");
 $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async e => {
